@@ -1,0 +1,16 @@
+langchain
+langchain-community
+openai
+faiss-cpu
+python-dotenv
+tiktoken
+sentence-transformers
+transformers
+accelerate
+bitsandbytes
+torch
+sentencepiece
+fastapi
+uvicorn
+pydantic
+redis

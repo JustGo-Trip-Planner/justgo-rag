@@ -1,0 +1,22 @@
+# Ignore large files
+data/accommodation.json
+data/attraction.json
+data/restaurant.json
+embedding/faiss_index/index.faiss
+
+# Ignore Python compiled files
+__pycache__/
+*.pyc
+*.pyo
+
+# Ignore virtual environment folders
+venv/
+env/
+
+# Ignore IDE-specific files
+.vscode/
+.idea/
+
+# Ignore system files
+.DS_Store
+Thumbs.db
