@@ -1,16 +1,38 @@
-langchain
-langchain-community
-openai
+# ----------------------------
+# Core RAG (LangChain 0.3.x line)
+# ----------------------------
+langchain==0.3.*
+langchain-community==0.3.*
+langchain-core==0.3.*
+langchain-text-splitters==0.3.*
+langchain-huggingface
+
+# Vector store
 faiss-cpu
-python-dotenv
+
+# OpenAI
+openai
 tiktoken
+
+# Env
+python-dotenv
+
+# HuggingFace / Embeddings
 sentence-transformers
 transformers
 accelerate
-bitsandbytes
 torch
 sentencepiece
+
+# NOTE:
+# bitsandbytes is NOT recommended on Windows (often fails to install / runtime).
+# If you are on Linux + NVIDIA and really need 8-bit/4-bit loading, add it there.
+# bitsandbytes
+
+# API
 fastapi
-uvicorn
+uvicorn[standard]
 pydantic
+
+# Cache / state
 redis

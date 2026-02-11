@@ -1,3 +1,4 @@
+# prompt/builder.py
 import os
 from collections import defaultdict
 from langchain_community.vectorstores import FAISS
@@ -24,7 +25,6 @@ def get_all_provinces(documents):
     return sorted(
         set(doc.metadata.get("province") for doc in documents if doc.metadata.get("province"))
     )
-
 
 def build_all_vector_stores():
     all_documents = load_csv_documents()
@@ -58,7 +58,6 @@ def build_all_vector_stores():
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-
 def build_vector_store(province_th: str):
     safe_name = sanitize_folder_name(province_th)
     if vector_store_exists(safe_name):
@@ -66,7 +65,10 @@ def build_vector_store(province_th: str):
         return load_vector_store(safe_name)
 
     print(f"🆕 ยังไม่มี index ของ {province_th} — สร้างใหม่")
-    docs = [doc for doc in get_all_documents_cached() if sanitize_folder_name(doc.metadata.get("province", "")) == safe_name]
+    docs = [
+        doc for doc in get_all_documents_cached()
+        if sanitize_folder_name(doc.metadata.get("province", "")) == safe_name
+    ]
 
     if not docs:
         raise ValueError(f"❌ ไม่พบข้อมูลในจังหวัด: {province_th}")
@@ -77,7 +79,22 @@ def build_vector_store(province_th: str):
     print(f"✅ สร้าง vector store ใหม่ของ {province_th} เรียบร้อยแล้ว")
     return vector_store
 
-def build_itinerary(province: str, start_date: str, end_date: str, themes: list, activities: list, budget: float, num_plans: int = 2):
+def build_itinerary(
+    province: str,
+    start_date: str,
+    end_date: str,
+    themes: list,
+    activities: list,
+    budget: float,
+    num_plans: int = 2,
+    seed: int | None = None,   # ✅ เพิ่ม seed
+):
+    if seed is not None:
+        try:
+            random.seed(int(seed))
+        except Exception:
+            pass
+
     plans = []
     start = datetime.strptime(start_date, "%Y-%m-%d")
     end = datetime.strptime(end_date, "%Y-%m-%d")
@@ -87,18 +104,19 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
 
     for plan_index in range(num_plans):
         # เลือกโรงแรมแนะนำ
-        selected_hotels = random.sample(all_places["hotels"], min(3, len(all_places["hotels"])))
+        hotels = all_places.get("hotels", [])
+        selected_hotels = random.sample(hotels, min(3, len(hotels))) if hotels else []
         formatted_hotels = []
         for hotel in selected_hotels:
             formatted_hotels.append({
-                "name": hotel["place_name"],
+                "name": hotel.get("place_name", ""),
                 "type": hotel.get("category_description", "โรงแรม"),
                 "stars": hotel.get("stars", 3),
                 "price_per_night": hotel.get("price", 1000),
                 "rating": hotel.get("rating", 4.0),
                 "address": hotel.get("address", "N/A"),
-                "lat": hotel["latitude"],
-                "lng": hotel["longitude"],
+                "lat": hotel.get("latitude"),
+                "lng": hotel.get("longitude"),
                 "image": hotel.get("thumbnail_url", "")
             })
 
@@ -114,16 +132,23 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
             "others": 0
         }
 
+        attractions = all_places.get("attractions", [])
+
         for i in range(total_days):
             current_date = (start + timedelta(days=i)).strftime("%Y-%m-%d")
-            day_places = random.sample(all_places["attractions"], k=4)
+
+            k = min(4, len(attractions))
+            if k == 0:
+                raise ValueError(f"❌ ไม่พบสถานที่ท่องเที่ยวในจังหวัด: {province}")
+
+            day_places = random.sample(attractions, k=k)
             time_slots = ["09:00", "12:00", "14:00", "18:00"]
             activities_per_day = []
 
             for j, place in enumerate(day_places):
                 activities_per_day.append({
-                    "time": time_slots[j],
-                    "place_name": place["place_name"],
+                    "time": time_slots[j] if j < len(time_slots) else "10:00",
+                    "place_name": place.get("place_name", ""),
                     "category": place.get("category_description", "location"),
                     "rating": place.get("rating", 4.5),
                     "entry_fee": {
@@ -132,27 +157,32 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
                     },
                     "open_time": place.get("open_time", "08:00"),
                     "close_time": place.get("close_time", "17:00"),
-                    "activity": random.choice(activities),
-                    "lat": place["latitude"],
-                    "lng": place["longitude"],
+                    "activity": random.choice(activities) if activities else "เดินเที่ยว",
+                    "lat": place.get("latitude"),
+                    "lng": place.get("longitude"),
                     "image": place.get("thumbnail_url", "")
                 })
 
             # คำนวณ budget รายวัน
+            first_hotel_price = formatted_hotels[0]["price_per_night"] if formatted_hotels else 0
             daily_budget = {
                 "date": current_date,
                 "transportation": 200,
-                "accommodation": formatted_hotels[0]["price_per_night"] if i < total_days - 1 else 0,
+                "accommodation": first_hotel_price if i < total_days - 1 else 0,
                 "food": 600 if i < total_days - 1 else 400,
                 "others": 150 if i < total_days - 1 else 100
             }
-            daily_budget["total"] = sum(daily_budget.values()) - daily_budget["date"]
+            # ✅ แก้ total ไม่ให้รวม string date
+            daily_budget["total"] = (
+                daily_budget["transportation"]
+                + daily_budget["accommodation"]
+                + daily_budget["food"]
+                + daily_budget["others"]
+            )
             daily_budget_list.append(daily_budget)
 
-            # สร้าง route_description
-            route_description[current_date] = f"วันที่ {i+1} ไปยัง: " + ", ".join([p["place_name"] for p in day_places])
+            route_description[current_date] = f"วันที่ {i+1} ไปยัง: " + ", ".join([p.get("place_name","") for p in day_places])
 
-            # รวมค่าทั้งหมด
             total_expense["transportation"] += daily_budget["transportation"]
             total_expense["accommodation"] += daily_budget["accommodation"]
             total_expense["food"] += daily_budget["food"]
@@ -188,7 +218,12 @@ def build_prompt(user_input: dict) -> str:
     end = user_input["end_date"].strftime("%Y-%m-%d")
     days = (user_input["end_date"] - user_input["start_date"]).days + 1
     province = user_input["preferred_province"]
-    group = user_input["group_type"]
+
+    # ✅ เพิ่ม “ไปกับใคร” + “จำนวนคน”
+    travel_with = user_input.get("travel_with") or user_input.get("group_type") or "ไม่ระบุ"
+    num_people = user_input.get("num_people") or 1
+
+    group = user_input.get("group_type")
     themes = ", ".join(user_input["interests"])
     activities = ", ".join(user_input["activities"])
     budget = user_input["budget_amount"]
@@ -202,6 +237,10 @@ def build_prompt(user_input: dict) -> str:
 - ให้ใช้ “เฉพาะสถานที่ โรงแรม และร้านอาหารใน context” เท่านั้น
 - ห้ามแต่งเพิ่ม ห้ามสมมุติชื่อใหม่ที่ไม่มีอยู่จริง
 - ห้ามตอบข้อความอธิบายใดๆ ให้ตอบ **เฉพาะ JSON array** เท่านั้น
+
+ข้อมูลทริป:
+- ไปเที่ยวกับ: {travel_with}
+- จำนวนคน: {num_people} คน
 
 สร้าง {num_plans} แผนท่องเที่ยวในจังหวัด {province}
 ระหว่างวันที่ {start} ถึง {end} ({days} วัน {days - 1} คืน)
@@ -269,7 +308,7 @@ def build_prompt(user_input: dict) -> str:
     "total": ...
   }},
   "route_description": {{
-    "YYYY-MM-DD": "คำอธิบายเส้นทาง..."
+    "YYYY-MM-DD": "คำอธิบายเส้นทาง...."
   }}
 }} ]
 """
