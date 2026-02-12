@@ -1,33 +1,49 @@
+# api/typhoon.py
 import os
+import time
 import requests
-from fastapi import HTTPException
 
-TYPHOON_API_KEY = os.getenv("TYPHOON_API_KEY")
-TYPHOON_API_BASE = "https://api.opentyphoon.ai/v1/chat/completions"
+BASE_URL = os.getenv("TYPHOON_BASE_URL", "https://api.opentyphoon.ai/v1").rstrip("/")
+API_KEY = os.getenv("OPENTYPHOON_API_KEY") or os.getenv("TYPHOON_API_KEY", "")
+MODEL = os.getenv("TYPHOON_MODEL", "typhoon-v2.1-12b-instruct")
+TIMEOUT = int(os.getenv("TYPHOON_TIMEOUT", "240"))
+
+CHAT_URL = f"{BASE_URL}/chat/completions"
 
 def call_typhoon_api(prompt: str) -> str:
-    url = TYPHOON_API_BASE
+    if not API_KEY:
+        raise RuntimeError("Missing OPENTYPHOON_API_KEY (or TYPHOON_API_KEY) in .env")
+
     headers = {
-        "Authorization": f"Bearer {TYPHOON_API_KEY}",
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "model": "typhoon-v2.5-30b-a3b-instruct",
-        "messages": [
-            {"role": "system", "content": "You are a travel planning assistant. Do not parse example JSON in the prompt. Return only valid JSON arrays following the structure."},
-            {"role": "user", "content": prompt}
-        ],
-        "max_tokens": 8192,
-        "temperature": 0.5,
-        "top_p": 0.9
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
     }
 
-    resp = requests.post(url, headers=headers, json=payload, timeout=90)
-    if resp.status_code != 200:
-        raise HTTPException(status_code=resp.status_code, detail=f"Typhoon API error: {resp.text}")
-    
-    data = resp.json()
-    try:
-        return data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as e:
-        raise HTTPException(status_code=500, detail=f"ไม่พบ JSON ที่สมบูรณ์จาก Typhoon API: {data}")
+    payload = {
+        "model": MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.4,
+    }
+
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            resp = requests.post(
+                CHAT_URL,
+                headers=headers,
+                json=payload,
+                timeout=(15, TIMEOUT),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+
+            # OpenAI-style response:
+            # data["choices"][0]["message"]["content"]
+            return data["choices"][0]["message"]["content"]
+
+        except Exception as e:
+            last_err = e
+            time.sleep(2 * attempt)
+
+    raise RuntimeError(f"Typhoon timeout/failed after retries: {last_err}")

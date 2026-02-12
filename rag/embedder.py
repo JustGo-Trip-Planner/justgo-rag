@@ -1,28 +1,27 @@
-from langchain_huggingface import HuggingFaceEmbeddings
-import numpy as np
-import faiss
+# rag/embedder.py
 import os
-from typing import List
+from functools import lru_cache
+from langchain_huggingface import HuggingFaceEmbeddings
 
-def get_embedding_model():
-    model_name = "kornwtp/ConGen-model-wangchanberta"
-    return HuggingFaceEmbeddings(model_name=model_name)
+# ใช้โมเดลเดิมของคุณ (มีอยู่จริงบน Hugging Face)
+DEFAULT_EMBED_MODEL = "kornwtp/ConGen-model-wangchanberta"
 
-def load_index(index_dir: str) -> faiss.Index:
-    """
-    โหลด FAISS index จากไฟล์ใน index_dir
-    """
-    index_path = os.path.join(index_dir, "index.faiss")
-    index = faiss.read_index(index_path)
-    return index
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+HF_HOME = os.environ.get("HF_HOME", os.path.join(PROJECT_ROOT, ".hf"))
+ST_HOME = os.environ.get("SENTENCE_TRANSFORMERS_HOME", os.path.join(HF_HOME, "sentence-transformers"))
 
-def get_query_embedding(province: str, interests: List[str]) -> np.ndarray:
+# สร้างโฟลเดอร์กันพัง
+os.makedirs(HF_HOME, exist_ok=True)
+os.makedirs(ST_HOME, exist_ok=True)
+
+@lru_cache(maxsize=1)
+def get_embedding_model(model_name: str = DEFAULT_EMBED_MODEL):
     """
-    แปลงข้อความ (province + interests) เป็น embedding vector
-    คืน numpy array shape (1, dim)
+    ต้องใช้ embedding model เดียวกับที่ใช้ตอนสร้าง FAISS index
+    ไม่งั้น dimension จะไม่ตรง / retrieval จะเพี้ยน
     """
-    model = get_embedding_model()
-    text = province + " " + " ".join(interests)
-    vecs = model.encode([text], convert_to_numpy=True)
-    # convert เป็น float32
-    return vecs.astype("float32")
+    return HuggingFaceEmbeddings(
+        model_name=model_name,
+        cache_folder=ST_HOME,
+        encode_kwargs={"normalize_embeddings": True},
+    )

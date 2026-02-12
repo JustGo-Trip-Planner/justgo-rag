@@ -1,3 +1,4 @@
+# prompt/builder.py
 import os
 from collections import defaultdict
 from langchain_community.vectorstores import FAISS
@@ -5,20 +6,21 @@ from tqdm import tqdm
 import torch, gc
 import random
 from datetime import timedelta, datetime
+from functools import lru_cache
 
-from rag.loader import load_csv_documents
+from rag.loader import load_all_documents
 from rag.embedder import get_embedding_model
 from service.places import get_places_for_province
 from rag.retriever import save_vector_store, load_vector_store, vector_store_exists
 from rag.utils import sanitize_folder_name
-from functools import lru_cache
 
 @lru_cache()
 def get_all_documents_cached():
-    return load_csv_documents()
+    return load_all_documents()
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 VECTOR_STORE_DIR = os.path.join(PROJECT_ROOT, "embedding")
+
 
 def get_all_provinces(documents):
     return sorted(
@@ -26,33 +28,54 @@ def get_all_provinces(documents):
     )
 
 
+def _get_doc_province_sanitized(doc) -> str:
+    """
+    ทำให้ทุก doc มี key กลางคือ province_sanitized เพื่อ match ไทย/อังกฤษได้
+    """
+    ps = (doc.metadata.get("province_sanitized") or "").strip()
+    if ps:
+        return ps
+
+    prov_raw = (doc.metadata.get("province") or "").strip()
+    if not prov_raw:
+        return ""
+
+    ps = sanitize_folder_name(prov_raw)
+    doc.metadata["province_sanitized"] = ps  # เติมกลับเข้า metadata เผื่อใช้ต่อ
+    return ps
+
+
 def build_all_vector_stores():
-    all_documents = load_csv_documents()
+    all_documents = load_all_documents()
     docs_by_province = defaultdict(list)
 
     for doc in all_documents:
-        province = doc.metadata.get("province", "").strip()
-        if province:
-            docs_by_province[province].append(doc)
+        safe_prov = _get_doc_province_sanitized(doc)
+        if safe_prov:
+            docs_by_province[safe_prov].append(doc)
 
     print(f"📊 พบทั้งหมด {len(docs_by_province)} จังหวัดใน dataset")
 
-    for province, docs in tqdm(docs_by_province.items(), desc="📦 สร้าง vector store"):
+    for safe_name, docs in tqdm(docs_by_province.items(), desc="📦 สร้าง vector store"):
         try:
-            safe_name = sanitize_folder_name(province)
             if vector_store_exists(safe_name):
-                print(f"✅ ข้าม {province} (มีอยู่แล้ว)")
+                print(f"✅ ข้าม {safe_name} (มีอยู่แล้ว)")
                 continue
 
             embeddings = get_embedding_model()
             vector_store = FAISS.from_documents(docs, embeddings)
-            save_vector_store(vector_store, province)
-            print(f"✅ สร้าง index ให้ {province}")
+
+            # ✅ ต้อง save ด้วย safe_name
+            save_vector_store(vector_store, safe_name)
+            print(f"✅ สร้าง index ให้ {safe_name}")
 
         except Exception as e:
-            print(f"❌ เกิดข้อผิดพลาดกับ {province}: {e}")
+            print(f"❌ เกิดข้อผิดพลาดกับ {safe_name}: {e}")
 
-        del vector_store
+        try:
+            del vector_store
+        except Exception:
+            pass
         del docs
         gc.collect()
         if torch.cuda.is_available():
@@ -61,21 +84,27 @@ def build_all_vector_stores():
 
 def build_vector_store(province_th: str):
     safe_name = sanitize_folder_name(province_th)
+
     if vector_store_exists(safe_name):
-        print(f"📥 โหลด vector store ของจังหวัด {province_th}")
+        print(f"📥 โหลด vector store ของจังหวัด {province_th} ({safe_name})")
         return load_vector_store(safe_name)
 
     print(f"🆕 ยังไม่มี index ของ {province_th} — สร้างใหม่")
-    docs = [doc for doc in get_all_documents_cached() if sanitize_folder_name(doc.metadata.get("province", "")) == safe_name]
+    docs = []
+    for doc in get_all_documents_cached():
+        doc_safe = _get_doc_province_sanitized(doc)
+        if doc_safe == safe_name:
+            docs.append(doc)
 
     if not docs:
-        raise ValueError(f"❌ ไม่พบข้อมูลในจังหวัด: {province_th}")
+        raise ValueError(f"❌ ไม่พบข้อมูลในจังหวัด: {province_th} ({safe_name})")
 
     embeddings = get_embedding_model()
     vector_store = FAISS.from_documents(docs, embeddings)
     save_vector_store(vector_store, safe_name)
-    print(f"✅ สร้าง vector store ใหม่ของ {province_th} เรียบร้อยแล้ว")
+    print(f"✅ สร้าง vector store ใหม่ของ {province_th} ({safe_name}) เรียบร้อยแล้ว")
     return vector_store
+
 
 def build_itinerary(province: str, start_date: str, end_date: str, themes: list, activities: list, budget: float, num_plans: int = 2):
     plans = []
@@ -86,7 +115,6 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
     all_places = get_places_for_province(province, themes, activities)
 
     for plan_index in range(num_plans):
-        # เลือกโรงแรมแนะนำ
         selected_hotels = random.sample(all_places["hotels"], min(3, len(all_places["hotels"])))
         formatted_hotels = []
         for hotel in selected_hotels:
@@ -102,7 +130,6 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
                 "image": hotel.get("thumbnail_url", "")
             })
 
-        # สร้างกิจกรรมรายวัน
         daily_itinerary = []
         daily_budget_list = []
         route_description = {}
@@ -132,13 +159,12 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
                     },
                     "open_time": place.get("open_time", "08:00"),
                     "close_time": place.get("close_time", "17:00"),
-                    "activity": random.choice(activities),
+                    "activity": random.choice(activities) if activities else "",
                     "lat": place["latitude"],
                     "lng": place["longitude"],
                     "image": place.get("thumbnail_url", "")
                 })
 
-            # คำนวณ budget รายวัน
             daily_budget = {
                 "date": current_date,
                 "transportation": 200,
@@ -146,13 +172,16 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
                 "food": 600 if i < total_days - 1 else 400,
                 "others": 150 if i < total_days - 1 else 100
             }
-            daily_budget["total"] = sum(daily_budget.values()) - daily_budget["date"]
+            daily_budget["total"] = (
+                (daily_budget["transportation"] or 0)
+                + (daily_budget["accommodation"] or 0)
+                + (daily_budget["food"] or 0)
+                + (daily_budget["others"] or 0)
+            )
             daily_budget_list.append(daily_budget)
 
-            # สร้าง route_description
             route_description[current_date] = f"วันที่ {i+1} ไปยัง: " + ", ".join([p["place_name"] for p in day_places])
 
-            # รวมค่าทั้งหมด
             total_expense["transportation"] += daily_budget["transportation"]
             total_expense["accommodation"] += daily_budget["accommodation"]
             total_expense["food"] += daily_budget["food"]
@@ -182,6 +211,7 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
         plans.append(plan_data)
 
     return plans
+
 
 def build_prompt(user_input: dict) -> str:
     start = user_input["start_date"].strftime("%Y-%m-%d")
