@@ -1,33 +1,40 @@
+# api/typhoon.py
 import os
+import time
 import requests
-from fastapi import HTTPException
 
-TYPHOON_API_KEY = os.getenv("TYPHOON_API_KEY")
-TYPHOON_API_BASE = "https://api.opentyphoon.ai/v1/chat/completions"
+TYPHOON_URL = os.getenv("TYPHOON_URL", "").strip()
+TYPHOON_KEY = os.getenv("TYPHOON_API_KEY", "").strip()
+TYPHOON_TIMEOUT = int(os.getenv("TYPHOON_TIMEOUT", "240"))
 
 def call_typhoon_api(prompt: str) -> str:
-    url = TYPHOON_API_BASE
+    if not TYPHOON_URL or not TYPHOON_KEY:
+        raise RuntimeError("Missing TYPHOON_URL or TYPHOON_API_KEY in .env")
+
     headers = {
-        "Authorization": f"Bearer {TYPHOON_API_KEY}",
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "model": "typhoon-v2.5-30b-a3b-instruct",
-        "messages": [
-            {"role": "system", "content": "You are a travel planning assistant. Do not parse example JSON in the prompt. Return only valid JSON arrays following the structure."},
-            {"role": "user", "content": prompt}
-        ],
-        "max_tokens": 8192,
-        "temperature": 0.5,
-        "top_p": 0.9
+        "Authorization": f"Bearer {TYPHOON_KEY}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
     }
 
-    resp = requests.post(url, headers=headers, json=payload, timeout=90)
-    if resp.status_code != 200:
-        raise HTTPException(status_code=resp.status_code, detail=f"Typhoon API error: {resp.text}")
-    
-    data = resp.json()
-    try:
-        return data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as e:
-        raise HTTPException(status_code=500, detail=f"ไม่พบ JSON ที่สมบูรณ์จาก Typhoon API: {data}")
+    payload = {
+        "prompt": prompt,
+    }
+
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            r = requests.post(
+                TYPHOON_URL,
+                headers=headers,
+                json=payload,
+                timeout=(15, TYPHOON_TIMEOUT),
+            )
+            r.raise_for_status()
+            data = r.json()
+            return data.get("text") or data.get("result") or str(data)
+        except Exception as e:
+            last_err = e
+            time.sleep(2 * attempt)
+
+    raise RuntimeError(f"Typhoon failed after retries: {last_err}")

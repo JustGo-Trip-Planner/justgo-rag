@@ -1,28 +1,27 @@
-from langchain_huggingface import HuggingFaceEmbeddings
-import numpy as np
-import faiss
+# rag/embedder.py
 import os
-from typing import List
+from functools import lru_cache
+from langchain_community.embeddings import HuggingFaceEmbeddings
 
+@lru_cache(maxsize=1)
 def get_embedding_model():
-    model_name = "kornwtp/ConGen-model-wangchanberta"
-    return HuggingFaceEmbeddings(model_name=model_name)
+    model_name = os.getenv("EMBEDDING_MODEL", "kornwtp/ConGen-model-wangchanberta")
 
-def load_index(index_dir: str) -> faiss.Index:
-    """
-    โหลด FAISS index จากไฟล์ใน index_dir
-    """
-    index_path = os.path.join(index_dir, "index.faiss")
-    index = faiss.read_index(index_path)
-    return index
+    # ใช้ HF_HOME เป็นแคชหลัก (คุณตั้งไว้แล้วใน .env)
+    # ไม่จำเป็นต้องส่ง cache_folder ซ้ำหลายที่
+    cache_folder = os.getenv("HF_HOME") or os.getenv("SENTENCE_TRANSFORMERS_HOME")
 
-def get_query_embedding(province: str, interests: List[str]) -> np.ndarray:
-    """
-    แปลงข้อความ (province + interests) เป็น embedding vector
-    คืน numpy array shape (1, dim)
-    """
-    model = get_embedding_model()
-    text = province + " " + " ".join(interests)
-    vecs = model.encode([text], convert_to_numpy=True)
-    # convert เป็น float32
-    return vecs.astype("float32")
+    model_kwargs = {}
+    encode_kwargs = {"normalize_embeddings": True}
+
+    # ✅ กันชน: ถ้ามีใครใส่ cache_folder มาทาง model_kwargs ให้ลบทิ้ง
+    model_kwargs.pop("cache_folder", None)
+    model_kwargs.pop("cache_dir", None)
+
+    # ✅ ส่ง cache แค่ “ทางเดียว”
+    return HuggingFaceEmbeddings(
+        model_name=model_name,
+        model_kwargs=model_kwargs,
+        encode_kwargs=encode_kwargs,
+        cache_folder=cache_folder,   # <— ใส่ตรงนี้อย่างเดียวพอ
+    )

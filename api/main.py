@@ -1,27 +1,36 @@
+# api/main.py
 from dotenv import load_dotenv
 import os
 import sys
 import json
 import re
-import redis
 import hashlib
 from datetime import datetime, timedelta
+from typing import Dict, Any
+
+import redis
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from typing import Dict, Any
 
 load_dotenv()
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.append(PROJECT_ROOT)
+sys.path.insert(0, PROJECT_ROOT)
 
-from prompt.builder import build_prompt  # ยังใช้ structure JSON
-from service.places import enrich_places_to_ui, apply_enrichment_to_trip
-from typhoon import call_typhoon_api
-from rag.retriever import load_vector_store
 from rag.utils import sanitize_folder_name
+from rag.retriever import load_vector_store
+from prompt.builder import build_prompt, build_vector_store, build_itinerary
+from api.typhoon import call_typhoon_api
 
-r = redis.Redis(host="localhost", port=6379, db=0)
+# -------------------------
+# Redis (optional)
+# -------------------------
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+try:
+    r = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+    r.ping()
+except Exception:
+    r = None
 
 app = FastAPI()
 app.add_middleware(
@@ -31,60 +40,80 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-print("✅ FastAPI app initialized.")
+def _parse_date(value: Any):
+    if isinstance(value, datetime):
+        return value.date()
+    return datetime.strptime(str(value), "%Y-%m-%d").date()
+
+def _clean_llm_output(raw: str) -> str:
+    cleaned = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.MULTILINE)
+    match = re.search(r"(\[[\s\S]*\])", cleaned)
+    if not match:
+        raise ValueError("ไม่พบ JSON array ที่สมบูรณ์จากโมเดล")
+    return match.group(1).strip()
+
+def _safe_json(obj: Any) -> str:
+    # กัน NaN/Inf ทำให้ json ไม่ compliant
+    def _clean(x):
+        if isinstance(x, float):
+            if x != x or x == float("inf") or x == float("-inf"):
+                return None
+        if isinstance(x, dict):
+            return {k: _clean(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [_clean(v) for v in x]
+        return x
+    return json.dumps(_clean(obj), ensure_ascii=False, default=str)
 
 @app.post("/api/plan/generate")
 def generate_plan(payload: Dict[str, Any]):
     try:
         province = payload.get("province")
+        if not province:
+            raise HTTPException(status_code=422, detail="province is required")
 
-        start_date = (
-            payload["start_date"]
-            if isinstance(payload["start_date"], datetime)
-            else datetime.strptime(payload["start_date"], "%Y-%m-%d").date()
-        )
-        end_date = (
-            payload["end_date"]
-            if isinstance(payload["end_date"], datetime)
-            else datetime.strptime(payload["end_date"], "%Y-%m-%d").date()
-        )
+        start_date = _parse_date(payload.get("start_date"))
+        end_date = _parse_date(payload.get("end_date"))
 
         user_input = {
             "start_date": start_date,
             "end_date": end_date,
             "group_type": payload.get("group_type"),
+            "travel_with": payload.get("travel_with"),
+            "num_people": payload.get("num_people"),
             "interests": payload.get("interests", []),
             "activities": payload.get("activities", []),
-            "budget_type": payload.get("budget_type"),
-            "budget_amount": payload.get("budget_amount"),
-            "num_plans": payload.get("num_plans", 1),
+            "budget_type": payload.get("budget_type", "per_person"),
+            "budget_amount": payload.get("budget_amount", 0),
+            "num_plans": int(payload.get("num_plans", 1)),
             "preferred_province": province,
         }
 
-        cache_key = hashlib.sha256(json.dumps(user_input, sort_keys=True, default=str).encode()).hexdigest()
+        force_refresh = bool(payload.get("force_refresh", False))
+
+        cache_key = hashlib.sha256(
+            json.dumps(user_input, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
         redis_key = f"trip_result:{cache_key}"
 
-        if cached := r.get(redis_key):
-            print("⚡ ใช้ผลลัพธ์จาก Redis Cache")
-            return json.loads(cached)
+        if r and (not force_refresh):
+            cached = r.get(redis_key)
+            if cached:
+                return json.loads(cached)
 
-        # ✅ โหลด vector store
-        vector_store = load_vector_store(province)
-        if not vector_store:
-            raise HTTPException(status_code=404, detail=f"ไม่พบข้อมูลเวกเตอร์ของจังหวัด {province}")
+        # ✅ normalize จังหวัดเป็นชื่อโฟลเดอร์เดียวกันเสมอ
+        safe_prov = sanitize_folder_name(province)
 
-        # ✅ RAG: similarity search
-        query = province + " " + " ".join(user_input["interests"]) + " " + " ".join(user_input["activities"])
-        print(f"🔍 FAISS Query: {query}")
+        # ✅ ถ้าไม่มี index -> สร้างอัตโนมัติ (PDF-only)
+        vs = load_vector_store(safe_prov)
+        if not vs:
+            vs = build_vector_store(safe_prov)
 
-        docs = vector_store.similarity_search(query, k=15)
-        print(f"📚 ดึง context ทั้งหมด {len(docs)} รายการ")
-        for i, doc in enumerate(docs):
-            print(f"[Doc {i+1}] {doc.page_content}")
+        query = f"{province} " + " ".join(user_input["interests"]) + " " + " ".join(user_input["activities"])
+        docs = vs.similarity_search(query, k=15)
 
-        context_text = "\n\n".join(doc.page_content for doc in docs)
+        context_text = "\n\n".join(d.page_content for d in docs)
 
-        # ✅ รวม context + JSON instruction
         full_prompt = f"""
 คุณคือผู้ช่วยวางแผนท่องเที่ยวประเทศไทย (Trip Planner)
 ห้ามแต่งชื่อใหม่ ห้ามอ้างอิงสถานที่นอก context
@@ -97,41 +126,55 @@ Context (ใช้ได้เท่านี้เท่านั้น):
 {build_prompt(user_input)}
 """.strip()
 
-        print("🧠 Full Prompt ส่ง Typhoon:")
-        print(full_prompt[:1500] + "...")  # ตัด log
-
-        # ✅ เรียก Typhoon
-        raw_result = call_typhoon_api(full_prompt)
-
-        cleaned = re.sub(r"^```(?:json)?|```$", "", raw_result.strip(), flags=re.MULTILINE)
-        match = re.search(r"(\[[\s\S]*\])", cleaned)
-        if not match:
-            raise HTTPException(status_code=500, detail="ไม่พบ JSON ที่สมบูรณ์จาก Typhoon API")
-        json_text = match.group(1).strip()
+        # -------------------------
+        # Call Typhoon -> fallback
+        # -------------------------
+        plans = None
+        llm_mode = "fallback"
+        used_sources = []
 
         try:
+            raw = call_typhoon_api(full_prompt)
+            json_text = _clean_llm_output(raw)
             plans = json.loads(json_text)
-        except Exception:
-            import json5
-            plans = json5.loads(json_text)
+            if not isinstance(plans, list):
+                plans = [plans]
+            llm_mode = "typhoon"
+            used_sources = list({d.metadata.get("source") for d in docs if d.metadata.get("source")})
+        except Exception as e:
+            plans = build_itinerary(
+                province=province,
+                start_date=str(start_date),
+                end_date=str(end_date),
+                themes=user_input["interests"],
+                activities=user_input["activities"],
+                budget=float(user_input["budget_amount"] or 0),
+                num_plans=int(user_input["num_plans"]),
+            )
 
-        if not isinstance(plans, list):
-            plans = [plans]
+        result = {
+            "plans": plans,
+            "debug": {
+                "llm_mode": llm_mode,
+                "retrieved_k": len(docs),
+                "used_sources": used_sources,
+                "used_context_preview": context_text[:800],
+                "query": query,
+                "province_sanitized": safe_prov,
+            }
+        }
 
-        result_json = {"plans": plans}
+        if r:
+            r.setex(redis_key, timedelta(days=1), _safe_json(result))
 
-        print("📍 เริ่ม enrich ข้อมูลสถานที่...")
-        enriched_places = enrich_places_to_ui(result_json)
-        final_trip_data = apply_enrichment_to_trip(result_json, enriched_places)
+        return result
 
-        r.setex(redis_key, timedelta(days=1), json.dumps(final_trip_data, default=str))
-        return final_trip_data
-
+    except HTTPException:
+        raise
     except Exception as e:
-        print("❌ ERROR:", e)
         raise HTTPException(status_code=500, detail=str(e))
-
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run(app, host="127.0.0.1", port=port)
