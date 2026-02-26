@@ -1,33 +1,69 @@
 import os
+import time
+import random
 import requests
 from fastapi import HTTPException
 
 TYPHOON_API_KEY = os.getenv("TYPHOON_API_KEY")
 TYPHOON_API_BASE = "https://api.opentyphoon.ai/v1/chat/completions"
 
+session = requests.Session()
+
 def call_typhoon_api(prompt: str) -> str:
-    url = TYPHOON_API_BASE
+    if not TYPHOON_API_KEY:
+        raise HTTPException(status_code=500, detail="Missing TYPHOON_API_KEY")
+
     headers = {
         "Authorization": f"Bearer {TYPHOON_API_KEY}",
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
     }
+
     payload = {
         "model": "typhoon-v2.5-30b-a3b-instruct",
         "messages": [
-            {"role": "system", "content": "You are a travel planning assistant. Do not parse example JSON in the prompt. Return only valid JSON arrays following the structure."},
-            {"role": "user", "content": prompt}
+            {
+                "role": "system",
+                "content": (
+                    "You are a travel planner. "
+                    "Return ONLY valid JSON array. "
+                    "No explanation. No markdown."
+                ),
+            },
+            {"role": "user", "content": prompt},
         ],
-        "max_tokens": 8192,
-        "temperature": 0.5,
-        "top_p": 0.9
+        # 🔥 ลดจาก 8192 → 3072
+        "max_tokens": 3072,
+        "temperature": 0.4,
+        "top_p": 0.9,
     }
 
-    resp = requests.post(url, headers=headers, json=payload, timeout=90)
-    if resp.status_code != 200:
-        raise HTTPException(status_code=resp.status_code, detail=f"Typhoon API error: {resp.text}")
-    
-    data = resp.json()
-    try:
-        return data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as e:
-        raise HTTPException(status_code=500, detail=f"ไม่พบ JSON ที่สมบูรณ์จาก Typhoon API: {data}")
+    timeout = (10, 60)  # connect 10s, read 60s
+    max_attempts = 3
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            resp = session.post(
+                TYPHOON_API_BASE,
+                headers=headers,
+                json=payload,
+                timeout=timeout,
+            )
+
+            if resp.status_code in (429, 500, 502, 503, 504):
+                if attempt == max_attempts:
+                    raise HTTPException(status_code=resp.status_code, detail=resp.text)
+                time.sleep(2 ** attempt + random.random())
+                continue
+
+            if resp.status_code != 200:
+                raise HTTPException(status_code=resp.status_code, detail=resp.text)
+
+            data = resp.json()
+            return data["choices"][0]["message"]["content"]
+
+        except (requests.Timeout, requests.ConnectionError) as e:
+            if attempt == max_attempts:
+                raise HTTPException(status_code=504, detail=f"Typhoon timeout: {str(e)}")
+            time.sleep(2 ** attempt + random.random())
+
+    raise HTTPException(status_code=504, detail="Typhoon failed after retries")
