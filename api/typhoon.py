@@ -31,13 +31,13 @@ def call_typhoon_api(prompt: str) -> str:
             },
             {"role": "user", "content": prompt},
         ],
-        # 🔥 ลดจาก 8192 → 3072
+
         "max_tokens": 3072,
         "temperature": 0.4,
         "top_p": 0.9,
     }
 
-    timeout = (10, 60)  # connect 10s, read 60s
+    timeout = (10, 60)
     max_attempts = 3
 
     for attempt in range(1, max_attempts + 1):

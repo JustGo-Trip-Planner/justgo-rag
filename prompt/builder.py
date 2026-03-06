@@ -22,7 +22,31 @@ def build_prompt(user_input: dict) -> str:
     return f"""
 You are a travel planner.
 
-Return ONLY valid JSON array.
+Return ONLY a valid JSON array matching EXACTLY this JSON format:
+[
+  {{
+    "recommended_hotels": [
+      {{ "name": "Hotel Name" }}
+    ],
+    "daily_itinerary": [
+      {{
+        "day": 1,
+        "activities": [
+          {{ "place_name": "Attraction Name" }}
+        ]
+      }}
+    ],
+    "daily_budget": [
+      {{
+        "day": 1,
+        "transportation": 0,
+        "accommodation": 0,
+        "food": 0,
+        "others": 0
+      }}
+    ]
+  }}
+]
 No explanation.
 Keep total_places between 6-10.
 

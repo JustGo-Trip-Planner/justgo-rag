@@ -29,39 +29,45 @@ def get_places_for_province(province):
 
 def enrich_trip_from_csv(result: dict, province: str) -> dict:
     places_data = get_places_for_province(province)
-
     hotel_lookup = {h["place_name"]: h for h in places_data["hotels"]}
     attraction_lookup = {a["place_name"]: a for a in places_data["attractions"]}
 
     for plan in result.get("plans", []):
-        for hotel in plan.get("recommended_hotels", []):
-            name = hotel.get("name")
-            if name in hotel_lookup:
-                real = hotel_lookup[name]
-                hotel.update({
-                    "lat": real.get("lat"),
-                    "lng": real.get("lng"),
-                    "price_per_night": real.get("price"),
-                    "stars": real.get("stars"),
-                    "image": real.get("image_url"),
-                })
+        if not isinstance(plan, dict): continue # ป้องกัน plan เป็นแค่ String
 
-        for day in plan.get("daily_itinerary", []):
-            for activity in day.get("activities", []):
-                name = activity.get("place_name")
-                if name in attraction_lookup:
-                    real = attraction_lookup[name]
-                    activity.update({
+        # ส่วนของ Hotel
+        for hotel in plan.get("recommended_hotels", []):
+            if isinstance(hotel, dict): # 🔥 เพิ่มบรรทัดนี้เพื่อป้องกัน Error!
+                name = hotel.get("name")
+                if name in hotel_lookup:
+                    real = hotel_lookup[name]
+                    hotel.update({
                         "lat": real.get("lat"),
                         "lng": real.get("lng"),
-                        "rating": real.get("rating"),
-                        "entry_fee": {
-                            "thai": real.get("price_thai", 0),
-                            "foreigner": real.get("price_foreigner", 0),
-                        },
-                        "open_time": real.get("open_time"),
-                        "close_time": real.get("close_time"),
+                        "price_per_night": real.get("price"),
+                        "stars": real.get("stars"),
                         "image": real.get("image_url"),
                     })
+
+        # ส่วนของ Activities
+        for day in plan.get("daily_itinerary", []):
+            if isinstance(day, dict): # 🔥 ป้องกัน day ไม่ใช่ dict
+                for activity in day.get("activities", []):
+                    if isinstance(activity, dict): # 🔥 ป้องกัน activity ไม่ใช่ dict
+                        name = activity.get("place_name")
+                        if name in attraction_lookup:
+                            real = attraction_lookup[name]
+                            activity.update({
+                                "lat": real.get("lat"),
+                                "lng": real.get("lng"),
+                                "rating": real.get("rating"),
+                                "entry_fee": {
+                                    "thai": real.get("price_thai", 0),
+                                    "foreigner": real.get("price_foreigner", 0),
+                                },
+                                "open_time": real.get("open_time"),
+                                "close_time": real.get("close_time"),
+                                "image": real.get("image_url"),
+                            })
 
     return result
