@@ -1,6 +1,6 @@
 import os
 import pandas as pd
-from langchain.schema import Document
+from langchain_core.documents import Document
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEFAULT_DATA_DIR = os.path.join(PROJECT_ROOT, "data")
@@ -28,29 +28,58 @@ def load_csv_documents(folder_path=DEFAULT_DATA_DIR):
         print(f"✅ Columns: {df.columns.tolist()}")
 
         for _, row in df.iterrows():
-            province = row.get("province")
-            name = row.get("place_name")
+            province = (row.get("province") or "").strip()
+            name = (row.get("place_name") or "").strip()
 
             if not province or not name:
                 continue
 
-            content = f"{category}: {name} จังหวัด {province}"
-            documents.append(Document(
-                page_content=content,
-                metadata={
-                    "province": province.strip(),
-                    "category": category,
-                    "name": name,
-                    "address": row.get("address"),
-                    "location": {
-                        "lat": row.get("latitude"),
-                        "lng": row.get("longitude"),
+            address = row.get("address") or ""
+            lat = row.get("latitude") or ""
+            lng = row.get("longitude") or ""
+            rating = row.get("rating") or ""
+            stars = row.get("stars") or ""
+            open_time = row.get("open_time") or ""
+            close_time = row.get("close_time") or ""
+            price_thai = row.get("price_thai") or ""
+            price_foreigner = row.get("price_foreigner") or ""
+            thumbnail_url = row.get("thumbnail_url") or ""
+            tags = row.get("tags") or ""
+            destination = row.get("destination") or ""
+
+            content = f"""
+category: {category}
+place_name: {name}
+province: {province}
+address: {address}
+latitude: {lat}
+longitude: {lng}
+rating: {rating}
+stars: {stars}
+open_time: {open_time}
+close_time: {close_time}
+price_thai: {price_thai}
+price_foreigner: {price_foreigner}
+thumbnail_url: {thumbnail_url}
+tags: {tags}
+destination: {destination}
+""".strip()
+
+            documents.append(
+                Document(
+                    page_content=content,
+                    metadata={
+                        "province": province,
+                        "category": category,
+                        "name": name,
+                        "address": address,
+                        "location": {"lat": lat, "lng": lng},
+                        "image_url": thumbnail_url,
+                        "tags": tags,
+                        "destination": destination,
                     },
-                    "image_url": row.get("thumbnail_url"),
-                    "tags": row.get("tags"),
-                    "destination": row.get("destination"),
-                }
-            ))
+                )
+            )
 
     print(f"✅ โหลดเอกสารทั้งหมด {len(documents)} รายการ")
     return documents
