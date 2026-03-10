@@ -48,6 +48,6 @@ def load_vector_store(province: str) -> Optional[FAISS]:
             embeddings,
             allow_dangerous_deserialization=True,
         )
-    except Exception:
-        # ไฟล์เสีย/อ่านไม่ได้ -> ถือว่าไม่มี
+    except Exception as e:
+        print(f"❌ load_vector_store error for {province}: {e}")
         return None
