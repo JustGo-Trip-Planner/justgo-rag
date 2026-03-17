@@ -6,11 +6,6 @@ import torch, gc
 import random
 from datetime import timedelta, datetime
 
-from rag.loader import load_csv_documents
-from rag.embedder import get_embedding_model
-from service.places import get_places_for_province
-from rag.retriever import save_vector_store, load_vector_store, vector_store_exists
-from rag.utils import sanitize_folder_name
 from functools import lru_cache
 
 @lru_cache()
@@ -187,89 +182,101 @@ def build_prompt(user_input: dict) -> str:
     start = user_input["start_date"].strftime("%Y-%m-%d")
     end = user_input["end_date"].strftime("%Y-%m-%d")
     days = (user_input["end_date"] - user_input["start_date"]).days + 1
+
     province = user_input["preferred_province"]
-    group = user_input["group_type"]
-    themes = ", ".join(user_input["interests"])
-    activities = ", ".join(user_input["activities"])
-    budget = user_input["budget_amount"]
-    budget_type = user_input["budget_type"]
-    num_plans = user_input.get("num_plans", 2)
+    group = user_input.get("group_type", "ทั่วไป")
+    themes = ", ".join(user_input.get("interests", [])) or "ทั่วไป"
+    activities = ", ".join(user_input.get("activities", [])) or "ท่องเที่ยว"
+    budget = user_input.get("budget_amount", 3000)
+    budget_type = user_input.get("budget_type", "ปานกลาง")
+    num_plans = user_input.get("num_plans", 1)
 
     return f"""
 คุณคือผู้ช่วยวางแผนท่องเที่ยวประเทศไทย (Trip Planner)
 
 ข้อกำหนดสำคัญ:
-- ให้ใช้ “เฉพาะสถานที่ โรงแรม และร้านอาหารใน context” เท่านั้น
-- ห้ามแต่งเพิ่ม ห้ามสมมุติชื่อใหม่ที่ไม่มีอยู่จริง
-- ห้ามตอบข้อความอธิบายใดๆ ให้ตอบ **เฉพาะ JSON array** เท่านั้น
+- ตอบเฉพาะ JSON array เท่านั้น
+- ห้ามใส่ markdown
+- ห้ามใส่คำอธิบายก่อนหรือหลัง JSON
+- สร้างแผนที่สมจริง อ่านง่าย และเหมาะกับผู้ใช้
+- ใช้ชื่อสถานที่จริงในจังหวัด {province}
+- โรงแรมที่แนะนำต้องอยู่ในจังหวัดเดียวกันกับทริป
+- เวลาในแต่ละวันต้องเรียงจากเช้าถึงเย็น
+- ถ้าไม่ทราบข้อมูลบางอย่างแน่ชัด เช่น ราคา rating หรือพิกัด ให้ใส่ค่าที่สมเหตุสมผลได้
+- แผนแต่ละวันต้องมีอย่างน้อย 4 กิจกรรม
+- route_description ต้องอธิบายเส้นทางของแต่ละวันแบบสั้น กระชับ
 
 สร้าง {num_plans} แผนท่องเที่ยวในจังหวัด {province}
 ระหว่างวันที่ {start} ถึง {end} ({days} วัน {days - 1} คืน)
 กลุ่มเป้าหมาย: {group}
-ธีม: {themes}
-กิจกรรม: {activities}
-งบประมาณ: {budget} บาททั้งทริป ({budget_type})
-แผนแต่ละวันต้องมีสถานที่อย่างน้อย 4 แห่ง พร้อมระบุเวลา เช่น 09:00, 12:00, 14:00
+ความสนใจ: {themes}
+กิจกรรมที่ต้องการ: {activities}
+งบประมาณรวม: {budget} บาท ({budget_type})
 
-รูปแบบที่ต้องการ:
-[ {{
-  "trip_title": "...",
-  "start_date": "{start}",
-  "end_date": "{end}",
-  "total_budget": ...,
-  "total_places": ...,
-  "recommended_hotels": [
-    {{
-      "name": "...",
-      "type": "...",
-      "stars": ...,
-      "price_per_night": ...,
-      "rating": ...,
-      "address": "...",
-      "lat": ...,
-      "lng": ...,
-      "image": "..."
+ตอบกลับในรูปแบบนี้เท่านั้น:
+[
+  {{
+    "trip_title": "string",
+    "start_date": "{start}",
+    "end_date": "{end}",
+    "total_budget": 0,
+    "total_places": 0,
+    "recommended_hotels": [
+      {{
+        "name": "string",
+        "type": "string",
+        "stars": 0,
+        "price_per_night": 0,
+        "rating": 0,
+        "address": "string",
+        "lat": 0,
+        "lng": 0,
+        "image": ""
+      }}
+    ],
+    "daily_itinerary": [
+      {{
+        "date": "YYYY-MM-DD",
+        "activities": [
+          {{
+            "time": "HH:MM",
+            "place_name": "string",
+            "category": "string",
+            "rating": 0,
+            "entry_fee": {{
+              "thai": 0,
+              "foreigner": 0
+            }},
+            "open_time": "HH:MM",
+            "close_time": "HH:MM",
+            "activity": "string",
+            "lat": 0,
+            "lng": 0,
+            "image": ""
+          }}
+        ]
+      }}
+    ],
+    "daily_budget": [
+      {{
+        "date": "YYYY-MM-DD",
+        "transportation": 0,
+        "accommodation": 0,
+        "food": 0,
+        "others": 0,
+        "total": 0
+      }}
+    ],
+    "total_expense_breakdown": {{
+      "transportation": 0,
+      "accommodation": 0,
+      "food": 0,
+      "others": 0,
+      "total": 0
+    }},
+    "route_description": {{
+      "YYYY-MM-DD": "string"
     }}
-  ],
-  "daily_itinerary": [
-    {{
-      "date": "YYYY-MM-DD",
-      "activities": [
-        {{
-          "time": "HH:MM",
-          "place_name": "...",
-          "category": "...",
-          "rating": ...,
-          "entry_fee": {{ "thai": ..., "foreigner": ... }},
-          "open_time": "...",
-          "close_time": "...",
-          "activity": "...",
-          "lat": ...,
-          "lng": ...,
-          "image": "..."
-        }}
-      ]
-    }}
-  ],
-  "daily_budget": [
-    {{
-      "date": "YYYY-MM-DD",
-      "transportation": ...,
-      "accommodation": ...,
-      "food": ...,
-      "others": ...,
-      "total": ...
-    }}
-  ],
-  "total_expense_breakdown": {{
-    "transportation": ...,
-    "accommodation": ...,
-    "food": ...,
-    "others": ...,
-    "total": ...
-  }},
-  "route_description": {{
-    "YYYY-MM-DD": "คำอธิบายเส้นทาง..."
   }}
-}} ]
-"""
+]
+""".strip()
