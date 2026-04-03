@@ -1,9 +1,11 @@
 from langchain_huggingface import HuggingFaceEmbeddings
+from functools import lru_cache
 import numpy as np
 import faiss
 import os
 from typing import List
 
+@lru_cache(maxsize=1)
 def get_embedding_model():
     model_name = "kornwtp/ConGen-model-wangchanberta"
     return HuggingFaceEmbeddings(model_name=model_name)
