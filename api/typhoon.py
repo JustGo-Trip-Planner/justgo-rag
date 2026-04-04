@@ -26,13 +26,13 @@ def call_typhoon_api(prompt: str) -> str:
             },
             {"role": "user", "content": prompt},
         ],
-        "max_tokens": 8192,
+        "max_tokens": 12000,
         "temperature": 0.05,
         "top_p": 0.9,
         "response_format": {"type": "json_object"},
     }
 
-    resp = requests.post(TYPHOON_API_BASE, headers=headers, json=payload, timeout=(15, 180))
+    resp = requests.post(TYPHOON_API_BASE, headers=headers, json=payload, timeout=(15, 300))
 
     if resp.status_code != 200:
         raise HTTPException(status_code=resp.status_code, detail=f"Typhoon API error: {resp.text}")
