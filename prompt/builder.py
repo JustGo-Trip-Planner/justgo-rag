@@ -77,32 +77,33 @@ def build_vector_store(province_th: str):
     print(f"✅ สร้าง vector store ใหม่ของ {province_th} เรียบร้อยแล้ว")
     return vector_store
 
-def build_itinerary(province: str, start_date: str, end_date: str, themes: list, activities: list, budget: float, num_plans: int = 2):
+def build_itinerary(province: str, start_date: str, end_date: str, themes: list, activities: list, budget: float, num_plans: int = 2, plan_name: str | None = None):
     plans = []
     start = datetime.strptime(start_date, "%Y-%m-%d")
     end = datetime.strptime(end_date, "%Y-%m-%d")
     total_days = (end - start).days + 1
 
     all_places = get_places_for_province(province, themes, activities)
+    base_plan_name = (plan_name or f"แผน {province}").strip()
 
     for plan_index in range(num_plans):
-        # เลือกโรงแรมแนะนำ
-        selected_hotels = random.sample(all_places["hotels"], min(3, len(all_places["hotels"])))
+        selected_hotel = random.choice(all_places["hotels"]) if all_places["hotels"] else None
+
         formatted_hotels = []
-        for hotel in selected_hotels:
+        if selected_hotel:
             formatted_hotels.append({
-                "name": hotel["place_name"],
-                "type": hotel.get("category_description", "โรงแรม"),
-                "stars": hotel.get("stars", 3),
-                "price_per_night": hotel.get("price", 1000),
-                "rating": hotel.get("rating", 4.0),
-                "address": hotel.get("address", "N/A"),
-                "lat": hotel["latitude"],
-                "lng": hotel["longitude"],
-                "image": hotel.get("thumbnail_url", "")
+                "name": selected_hotel["name"],
+                "type": selected_hotel.get("type", "โรงแรม"),
+                "stars": selected_hotel.get("stars", 3),
+                "price_per_night": selected_hotel.get("price", 1000),
+                "rating": selected_hotel.get("rating", 4.0),
+                "address": selected_hotel.get("address", "N/A"),
+                "lat": selected_hotel["lat"],
+                "lng": selected_hotel["lng"],
+                "image": selected_hotel.get("image", ""),
+                "category": "accommodation",
             })
 
-        # สร้างกิจกรรมรายวัน
         daily_itinerary = []
         daily_budget_list = []
         route_description = {}
@@ -114,45 +115,85 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
             "others": 0
         }
 
+        attraction_pool = all_places["attractions"] or []
+        shop_pool = all_places["shops"] or []
+        restaurant_pool = all_places["restaurants"] or []
+
+        scenic_pool = attraction_pool + shop_pool
+
         for i in range(total_days):
             current_date = (start + timedelta(days=i)).strftime("%Y-%m-%d")
-            day_places = random.sample(all_places["attractions"], k=4)
-            time_slots = ["09:00", "12:00", "14:00", "18:00"]
+
+            picked_scenic = random.sample(scenic_pool, k=min(3, len(scenic_pool))) if scenic_pool else []
+            picked_restaurants = random.sample(restaurant_pool, k=min(2, len(restaurant_pool))) if restaurant_pool else []
+
             activities_per_day = []
 
-            for j, place in enumerate(day_places):
+            time_plan = [
+                ("08:30", picked_scenic[0] if len(picked_scenic) > 0 else None, "เที่ยวช่วงเช้า"),
+                ("12:00", picked_restaurants[0] if len(picked_restaurants) > 0 else None, "พักกลางวัน / รับประทานอาหาร"),
+                ("14:00", picked_scenic[1] if len(picked_scenic) > 1 else None, "เที่ยวช่วงบ่าย"),
+                ("17:30", picked_scenic[2] if len(picked_scenic) > 2 else None, "เที่ยวช่วงเย็น"),
+                ("19:00", picked_restaurants[1] if len(picked_restaurants) > 1 else None, "มื้อค่ำ / ร้านอาหารช่วงหัวค่ำ"),
+            ]
+
+            for time_slot, place, activity_label in time_plan:
+                if not place:
+                    continue
+
+                place_category = str(place.get("category") or place.get("type") or "")
+
+                # กันที่พักหลุดเข้า itinerary
+                if is_accommodation_category(place_category) or is_accommodation_category(place.get("name", "")):
+                    continue
+
+                # บังคับช่วงเที่ยงและหัวค่ำให้เป็นร้านอาหาร
+                if time_slot in ["12:00", "19:00"]:
+                    place_category = "restaurant"
+
                 activities_per_day.append({
-                    "time": time_slots[j],
-                    "place_name": place["place_name"],
-                    "category": place.get("category_description", "location"),
+                    "time": time_slot,
+                    "place_name": place["name"],
+                    "category": place_category,
                     "rating": place.get("rating", 4.5),
                     "entry_fee": {
                         "thai": place.get("price_thai", 0),
                         "foreigner": place.get("price_foreigner", 0)
                     },
                     "open_time": place.get("open_time", "08:00"),
-                    "close_time": place.get("close_time", "17:00"),
-                    "activity": random.choice(activities),
-                    "lat": place["latitude"],
-                    "lng": place["longitude"],
-                    "image": place.get("thumbnail_url", "")
+                    "close_time": place.get("close_time", "22:00" if time_slot in ["12:00", "19:00"] else "18:00"),
+                    "activity": activity_label,
+                    "lat": place["lat"],
+                    "lng": place["lng"],
+                    "image": place.get("image", "")
                 })
 
-            # คำนวณ budget รายวัน
+            accommodation_cost = (
+                formatted_hotels[0]["price_per_night"]
+                if formatted_hotels and i < total_days - 1
+                else 0
+            )
+
             daily_budget = {
                 "date": current_date,
-                "transportation": 200,
-                "accommodation": formatted_hotels[0]["price_per_night"] if i < total_days - 1 else 0,
+                "transportation": 250,
+                "accommodation": accommodation_cost,
                 "food": 600 if i < total_days - 1 else 400,
                 "others": 150 if i < total_days - 1 else 100
             }
-            daily_budget["total"] = sum(daily_budget.values()) - daily_budget["date"]
+            daily_budget["total"] = (
+                daily_budget["transportation"]
+                + daily_budget["accommodation"]
+                + daily_budget["food"]
+                + daily_budget["others"]
+            )
             daily_budget_list.append(daily_budget)
 
-            # สร้าง route_description
-            route_description[current_date] = f"วันที่ {i+1} ไปยัง: " + ", ".join([p["place_name"] for p in day_places])
+            route_description[current_date] = (
+                f"วันที่ {i+1} ไปยัง: " + ", ".join([p["place_name"] for p in activities_per_day])
+                if activities_per_day else f"วันที่ {i+1}"
+            )
 
-            # รวมค่าทั้งหมด
             total_expense["transportation"] += daily_budget["transportation"]
             total_expense["accommodation"] += daily_budget["accommodation"]
             total_expense["food"] += daily_budget["food"]
@@ -163,18 +204,30 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
                 "activities": activities_per_day
             })
 
+        trip_title = f"{base_plan_name} #{plan_index + 1}" if num_plans > 1 else base_plan_name
+
         plan_data = {
-            "trip_title": f"ทริป{province}กับกลุ่มเพื่อน #{plan_index + 1}",
+            "trip_title": trip_title,
             "start_date": start_date,
             "end_date": end_date,
-            "total_budget": sum(total_expense.values()),
-            "total_places": total_days * 4,
-            "recommended_hotels": formatted_hotels,
+            "total_budget": (
+                total_expense["transportation"]
+                + total_expense["accommodation"]
+                + total_expense["food"]
+                + total_expense["others"]
+            ),
+            "total_places": sum(len(day["activities"]) for day in daily_itinerary),
+            "recommended_hotels": formatted_hotels[:1],
             "daily_itinerary": daily_itinerary,
             "daily_budget": daily_budget_list,
             "total_expense_breakdown": {
                 **total_expense,
-                "total": sum(total_expense.values())
+                "total": (
+                    total_expense["transportation"]
+                    + total_expense["accommodation"]
+                    + total_expense["food"]
+                    + total_expense["others"]
+                )
             },
             "route_description": route_description
         }
@@ -183,93 +236,173 @@ def build_itinerary(province: str, start_date: str, end_date: str, themes: list,
 
     return plans
 
-def build_prompt(user_input: dict) -> str:
+
+def build_prompt(context: str, user_input: dict) -> str:
     start = user_input["start_date"].strftime("%Y-%m-%d")
     end = user_input["end_date"].strftime("%Y-%m-%d")
     days = (user_input["end_date"] - user_input["start_date"]).days + 1
     province = user_input["preferred_province"]
-    group = user_input["group_type"]
-    themes = ", ".join(user_input["interests"])
-    activities = ", ".join(user_input["activities"])
-    budget = user_input["budget_amount"]
-    budget_type = user_input["budget_type"]
-    num_plans = user_input.get("num_plans", 2)
+    group = user_input.get("group_type") or "-"
+    themes = ", ".join(user_input.get("interests", [])) or "-"
+    activities = ", ".join(user_input.get("activities", [])) or "-"
+    budget = user_input.get("budget_amount") or 0
+    budget_type = user_input.get("budget_type") or "-"
+    num_plans = max(1, min(3, int(user_input.get("num_plans", 1))))
+    plan_name = (user_input.get("plan_name") or f"แผน {province}").strip()
 
     return f"""
-คุณคือผู้ช่วยวางแผนท่องเที่ยวประเทศไทย (Trip Planner)
+คุณคือผู้ช่วยวางแผนท่องเที่ยวประเทศไทย
 
-ข้อกำหนดสำคัญ:
-- ให้ใช้ “เฉพาะสถานที่ โรงแรม และร้านอาหารใน context” เท่านั้น
-- ห้ามแต่งเพิ่ม ห้ามสมมุติชื่อใหม่ที่ไม่มีอยู่จริง
-- ห้ามตอบข้อความอธิบายใดๆ ให้ตอบ **เฉพาะ JSON array** เท่านั้น
+กฎสำคัญมาก:
+1. ต้องตอบเป็น JSON ARRAY เท่านั้น ห้ามมี markdown ห้ามมีคำอธิบาย
+2. ต้องสร้างทั้งหมด {num_plans} แผนเท่านั้น
+3. ใช้เฉพาะสถานที่/โรงแรม/ร้านอาหารที่มีอยู่ใน CONTEXT นี้เท่านั้น
+4. ห้ามใช้สถานที่ต่างจังหวัด ต้องอยู่ในจังหวัด {province} เท่านั้น
+5. ในแต่ละวันให้จัดเส้นทางแบบสมเหตุสมผล สถานที่ควรอยู่ใกล้กัน
+6. ต้องสะท้อนความสนใจและกิจกรรมที่ผู้ใช้เลือกให้ชัดเจน
+7. งบประมาณรวมทั้งทริปต้องสมเหตุสมผลกับ budget_type={budget_type} และ budget_amount={budget}
+8. แต่ละแผนต้องแตกต่างกันอย่างชัดเจน
+9. แต่ละวันต้องมี 5 ช่วงเวลาเท่านั้น ได้แก่ 08:30, 12:00, 14:00, 17:30, 19:00
+10. เวลา 12:00 และ 19:00 ต้องเป็นร้านอาหารหรือคาเฟ่เท่านั้น
+11. recommended_hotels ต้องมีเพียง 1 แห่งเท่านั้น และต้องเป็นที่พักเท่านั้น
+12. ห้ามนำโรงแรมหรือที่พักใด ๆ ไปใส่ใน daily_itinerary.activities
+13. daily_itinerary.activities ต้องเป็นสถานที่ท่องเที่ยว ร้านอาหาร ร้านค้า หรือจุดแวะเที่ยวเท่านั้น
+14. ช่วง 08:30, 14:00, 17:30 ให้เลือกเป็นสถานที่ท่องเที่ยว ร้านค้า หรือจุดกิจกรรมที่เหมาะสม
+15. total_budget ต้องใกล้เคียงงบจริง
+16. อย่าใส่ field เกินจาก schema
+17. ให้ตั้งค่า trip_title จากชื่อแผนหลักนี้: "{plan_name}"
+18. ถ้ามีหลายแผน ให้ต่อท้ายชื่อแผนด้วย #1, #2, #3
+19. ถ้ามีแผนเดียว ให้ใช้ชื่อเป็น "{plan_name}"
 
-สร้าง {num_plans} แผนท่องเที่ยวในจังหวัด {province}
-ระหว่างวันที่ {start} ถึง {end} ({days} วัน {days - 1} คืน)
-กลุ่มเป้าหมาย: {group}
-ธีม: {themes}
-กิจกรรม: {activities}
-งบประมาณ: {budget} บาททั้งทริป ({budget_type})
-แผนแต่ละวันต้องมีสถานที่อย่างน้อย 4 แห่ง พร้อมระบุเวลา เช่น 09:00, 12:00, 14:00
+CONTEXT:
+{context}
 
-รูปแบบที่ต้องการ:
-[ {{
-  "trip_title": "...",
-  "start_date": "{start}",
-  "end_date": "{end}",
-  "total_budget": ...,
-  "total_places": ...,
-  "recommended_hotels": [
-    {{
-      "name": "...",
-      "type": "...",
-      "stars": ...,
-      "price_per_night": ...,
-      "rating": ...,
-      "address": "...",
-      "lat": ...,
-      "lng": ...,
-      "image": "..."
+ข้อมูลผู้ใช้:
+- ชื่อแผนหลัก: {plan_name}
+- จังหวัด: {province}
+- วันที่เริ่ม: {start}
+- วันที่สิ้นสุด: {end}
+- จำนวนวัน: {days} วัน {days - 1} คืน
+- กลุ่มผู้เดินทาง: {group}
+- ความสนใจ: {themes}
+- กิจกรรม: {activities}
+- งบประมาณ: {budget} บาท
+- ระดับงบ: {budget_type}
+
+JSON schema ที่ต้องคืน:
+[
+  {{
+    "trip_title": "string",
+    "start_date": "{start}",
+    "end_date": "{end}",
+    "total_budget": 0,
+    "total_places": 0,
+    "recommended_hotels": [
+      {{
+        "name": "string",
+        "type": "string",
+        "stars": 0,
+        "price_per_night": 0,
+        "rating": 0,
+        "address": "string",
+        "lat": 0,
+        "lng": 0,
+        "image": "string",
+        "category": "string"
+      }}
+    ],
+    "daily_itinerary": [
+      {{
+        "date": "YYYY-MM-DD",
+        "activities": [
+          {{
+            "time": "08:30",
+            "place_name": "string",
+            "category": "string",
+            "rating": 0,
+            "entry_fee": {{"thai": 0, "foreigner": 0}},
+            "open_time": "string",
+            "close_time": "string",
+            "activity": "string",
+            "lat": 0,
+            "lng": 0,
+            "image": "string"
+          }},
+          {{
+            "time": "12:00",
+            "place_name": "string",
+            "category": "restaurant",
+            "rating": 0,
+            "entry_fee": {{"thai": 0, "foreigner": 0}},
+            "open_time": "string",
+            "close_time": "string",
+            "activity": "พักกลางวัน / รับประทานอาหาร",
+            "lat": 0,
+            "lng": 0,
+            "image": "string"
+          }},
+          {{
+            "time": "14:00",
+            "place_name": "string",
+            "category": "string",
+            "rating": 0,
+            "entry_fee": {{"thai": 0, "foreigner": 0}},
+            "open_time": "string",
+            "close_time": "string",
+            "activity": "string",
+            "lat": 0,
+            "lng": 0,
+            "image": "string"
+          }},
+          {{
+            "time": "17:30",
+            "place_name": "string",
+            "category": "string",
+            "rating": 0,
+            "entry_fee": {{"thai": 0, "foreigner": 0}},
+            "open_time": "string",
+            "close_time": "string",
+            "activity": "string",
+            "lat": 0,
+            "lng": 0,
+            "image": "string"
+          }},
+          {{
+            "time": "19:00",
+            "place_name": "string",
+            "category": "restaurant",
+            "rating": 0,
+            "entry_fee": {{"thai": 0, "foreigner": 0}},
+            "open_time": "string",
+            "close_time": "string",
+            "activity": "มื้อค่ำ / ร้านอาหารช่วงหัวค่ำ",
+            "lat": 0,
+            "lng": 0,
+            "image": "string"
+          }}
+        ]
+      }}
+    ],
+    "daily_budget": [
+      {{
+        "date": "YYYY-MM-DD",
+        "transportation": 0,
+        "accommodation": 0,
+        "food": 0,
+        "others": 0,
+        "total": 0
+      }}
+    ],
+    "total_expense_breakdown": {{
+      "transportation": 0,
+      "accommodation": 0,
+      "food": 0,
+      "others": 0,
+      "total": 0
+    }},
+    "route_description": {{
+      "YYYY-MM-DD": "string"
     }}
-  ],
-  "daily_itinerary": [
-    {{
-      "date": "YYYY-MM-DD",
-      "activities": [
-        {{
-          "time": "HH:MM",
-          "place_name": "...",
-          "category": "...",
-          "rating": ...,
-          "entry_fee": {{ "thai": ..., "foreigner": ... }},
-          "open_time": "...",
-          "close_time": "...",
-          "activity": "...",
-          "lat": ...,
-          "lng": ...,
-          "image": "..."
-        }}
-      ]
-    }}
-  ],
-  "daily_budget": [
-    {{
-      "date": "YYYY-MM-DD",
-      "transportation": ...,
-      "accommodation": ...,
-      "food": ...,
-      "others": ...,
-      "total": ...
-    }}
-  ],
-  "total_expense_breakdown": {{
-    "transportation": ...,
-    "accommodation": ...,
-    "food": ...,
-    "others": ...,
-    "total": ...
-  }},
-  "route_description": {{
-    "YYYY-MM-DD": "คำอธิบายเส้นทาง..."
   }}
-}} ]
-"""
+]
+""".strip()

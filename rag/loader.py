@@ -28,29 +28,38 @@ def load_csv_documents(folder_path=DEFAULT_DATA_DIR):
         print(f"✅ Columns: {df.columns.tolist()}")
 
         for _, row in df.iterrows():
-            province = row.get("province")
-            name = row.get("place_name")
+            province = (row.get("province") or "").strip()
+            name = (row.get("place_name") or "").strip()
 
+            # กันแถว header ซ้ำใน csv
             if not province or not name:
                 continue
+            if province.lower() == "province" or name.lower() == "place_name":
+                continue
 
-            content = f"{category}: {name} จังหวัด {province}"
-            documents.append(Document(
-                page_content=content,
-                metadata={
-                    "province": province.strip(),
-                    "category": category,
-                    "name": name,
-                    "address": row.get("address"),
-                    "location": {
-                        "lat": row.get("latitude"),
-                        "lng": row.get("longitude"),
+            content = (
+                f"{category}: {name} จังหวัด {province} "
+                f"ที่อยู่ {row.get('address') or ''} "
+                f"แท็ก {row.get('tags') or ''}"
+            )
+
+            documents.append(
+                Document(
+                    page_content=content,
+                    metadata={
+                        "province": province,
+                        "category": category,
+                        "name": name,
+                        "address": (row.get("address") or "").strip(),
+                        "lat": (row.get("latitude") or "").strip(),
+                        "lng": (row.get("longitude") or "").strip(),
+                        "image": (row.get("thumbnail_url") or "").strip(),
+                        "tags": (row.get("tags") or "").strip(),
+                        "destination": (row.get("destination") or "").strip(),
+                        "category_description": (row.get("category_description") or "").strip(),
                     },
-                    "image_url": row.get("thumbnail_url"),
-                    "tags": row.get("tags"),
-                    "destination": row.get("destination"),
-                }
-            ))
+                )
+            )
 
     print(f"✅ โหลดเอกสารทั้งหมด {len(documents)} รายการ")
     return documents
