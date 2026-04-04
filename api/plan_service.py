@@ -8,7 +8,7 @@ from api.label_maps import map_interest_ids_to_labels, map_activity_ids_to_label
 from prompt.builder import build_prompt
 from rag.retriever import load_vector_store
 from service.places import enrich_places_to_ui, apply_enrichment_to_trip, is_accommodation_category
-from typhoon import call_typhoon_api
+from api.typhoon import call_typhoon_api
 
 def _parse_dates(payload):
     start_date = payload.start_date if isinstance(payload.start_date, datetime) else datetime.strptime(payload.start_date, "%Y-%m-%d").date()
